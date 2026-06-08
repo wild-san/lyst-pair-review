@@ -1,0 +1,10 @@
+.app {
+  text-align: center;
+  padding: 40px 20px;
+}
+
+.app h1 {
+  font-size: 1.8em;
+  margin-bottom: 8px;
+  color: #222;
+}
