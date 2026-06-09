@@ -6,7 +6,7 @@ import * as retailersApi from "../../api/retailers";
 vi.mock("../../api/retailers");
 
 const mockSearchRetailers = vi.mocked(retailersApi.searchRetailers);
-const DEBOUNCE_MS = 300;
+const DEBOUNCE_MS = 200;
 
 function searchInput() {
   return screen.getByPlaceholderText("Search for a retailer...");

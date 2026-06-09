@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { searchRetailers } from "../api/retailers";
 import { Retailer } from "../types";
 
-const DEBOUNCE_MS = 300;
+const DEBOUNCE_MS = 200;
 
 export function useRetailerSearch() {
   const [query, setQuery] = useState("");
