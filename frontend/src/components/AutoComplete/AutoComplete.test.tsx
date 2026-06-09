@@ -1,32 +1,49 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { AutoComplete } from "./AutoComplete";
 import * as retailersApi from "../../api/retailers";
 
 vi.mock("../../api/retailers");
 
 const mockSearchRetailers = vi.mocked(retailersApi.searchRetailers);
+const DEBOUNCE_MS = 300;
+
+function searchInput() {
+  return screen.getByPlaceholderText("Search for a retailer...");
+}
+
+async function changeQueryAndDebounce(value: string) {
+  fireEvent.change(searchInput(), { target: { value } });
+  await act(async () => {
+    vi.advanceTimersByTime(DEBOUNCE_MS);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 describe("AutoComplete", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     mockSearchRetailers.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("renders search input", () => {
     render(<AutoComplete />);
-    expect(
-      screen.getByPlaceholderText("Search for a retailer..."),
-    ).toBeInTheDocument();
+    expect(searchInput()).toBeInTheDocument();
   });
 
-  it("calls searchRetailers on input change", async () => {
+  it("calls searchRetailers on input change after debounce", async () => {
     render(<AutoComplete />);
-    await userEvent.type(
-      screen.getByPlaceholderText("Search for a retailer..."),
+    await changeQueryAndDebounce("zara");
+    expect(mockSearchRetailers).toHaveBeenCalledWith(
       "zara",
+      expect.any(AbortSignal),
     );
-    expect(mockSearchRetailers).toHaveBeenCalledWith("zara");
   });
 
   it("renders retailer name and type badge from results", async () => {
@@ -36,28 +53,27 @@ describe("AutoComplete", () => {
     ]);
 
     render(<AutoComplete />);
-    await userEvent.type(
-      screen.getByPlaceholderText("Search for a retailer..."),
-      "a",
-    );
+    await changeQueryAndDebounce("a");
 
-    await waitFor(() => {
-      expect(screen.getByText("Zara")).toBeInTheDocument();
-      expect(screen.getByText("monobrand")).toBeInTheDocument();
-      expect(screen.getByText("ASOS")).toBeInTheDocument();
-      expect(screen.getByText("multibrand")).toBeInTheDocument();
-    });
+    expect(screen.getByText("Zara")).toBeInTheDocument();
+    expect(screen.getByText("monobrand")).toBeInTheDocument();
+    expect(screen.getByText("ASOS")).toBeInTheDocument();
+    expect(screen.getByText("multibrand")).toBeInTheDocument();
   });
 
   it("shows no suggestions when API returns empty array", async () => {
     mockSearchRetailers.mockResolvedValue([]);
     render(<AutoComplete />);
-    await userEvent.type(
-      screen.getByPlaceholderText("Search for a retailer..."),
-      "xyz",
+    await changeQueryAndDebounce("xyz");
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+  });
+
+  it("shows an error message when search fails", async () => {
+    mockSearchRetailers.mockRejectedValue(new Error("Search failed: 500"));
+    render(<AutoComplete />);
+    await changeQueryAndDebounce("zara");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Search failed. Please try again.",
     );
-    await waitFor(() => {
-      expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
-    });
   });
 });

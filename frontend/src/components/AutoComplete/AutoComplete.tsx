@@ -1,29 +1,23 @@
-import { useState } from "react";
-import { searchRetailers } from "../../api/retailers";
-import { Retailer } from "../../types";
+import { useRetailerSearch } from "../../hooks/useRetailerSearch";
 import "./AutoComplete.css";
 
 export function AutoComplete() {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Retailer[]>([]);
-
-  async function handleChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const value = event.target.value;
-    setQuery(value);
-
-    const data = await searchRetailers(value);
-    setResults(data);
-  }
+  const { query, results, error, handleQueryChange } = useRetailerSearch();
 
   return (
-    <form className="autocomplete">
+    <form className="autocomplete" onSubmit={(event) => event.preventDefault()}>
       <input
         type="text"
         className="autocomplete-input"
         placeholder="Search for a retailer..."
         value={query}
-        onChange={handleChange}
+        onChange={(event) => handleQueryChange(event.target.value)}
       />
+      {error && (
+        <p className="autocomplete-error" role="alert">
+          {error}
+        </p>
+      )}
       <ul className="suggestions">
         {results.map((retailer) => (
           <li key={retailer.id} className="suggestion">
