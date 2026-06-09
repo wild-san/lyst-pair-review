@@ -17,5 +17,5 @@ def test_search_returns_a_retailer_for_a_name_prefix():
 
     assert response.status_code == 200
     assert response.json() == [
-        {"id": 1, "name": "Alexander McQueen", "retailerType": "monobrand"}
+        {"id": 1, "name": "Alexander McQueen", "type": "monobrand"}
     ]

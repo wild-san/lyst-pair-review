@@ -6,7 +6,7 @@ Retailer search feature — `feature/retailer-search` branch.
 
 The feature's core logic — prefix search, API structure, serializer pattern — is sound. The main problem was a **field name mismatch**: the frontend (types, component) correctly uses `retailerType` — likely to avoid `type`, which is a reserved word in TypeScript/JavaScript contexts — but the backend serializer still exposed the model field as `type`. Badges never rendered. The lack of strict types (`any` everywhere) meant this wasn't caught at compile time.
 
-**Fix (PR):** Align the backend API to return `retailerType` via the serializer (`source="type"`), tighten frontend types, and update tests on both sides.
+**Fix (PR):** Map `type` → `retailerType` in `retailers.ts` at the API boundary. Backend keeps model naming; frontend types tightened; component unchanged.
 
 ---
 
@@ -16,8 +16,9 @@ The feature's core logic — prefix search, API structure, serializer pattern �
 User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
   → GET /api/retailers/search/?q=... [views.py]
   → Retailer.objects.filter(name__startswith=query)
-  → JSON: [{ id, name, retailerType }, ...]   ← was `type`, now aligned
-  → setResults(data) → render badges from retailer.retailerType
+  → JSON: [{ id, name, type }, ...]          ← backend contract
+  → map to { id, name, retailerType }        ← retailers.ts boundary
+  → setResults(data) → render retailer.retailerType
 ```
 
 ---
@@ -39,7 +40,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - **Where:** `serializers.py` (backend), `AutoComplete.tsx`, `types/index.ts`
 - **What:** Frontend uses `retailerType` (reasonable — `type` is a reserved word in TS/JS). Backend serializer exposed `type` from the Django model without renaming for the API contract.
 - **Impact:** Broke AC #1 (show monobrand/multibrand). Names appeared; badges were empty.
-- **Fix applied:** Backend serializer maps model `type` → JSON `retailerType`. Frontend types tightened to `Retailer[]`. Tests updated on both sides.
+- **Fix applied:** Map `type` → `retailerType` in `retailers.ts`. Backend unchanged. Frontend types define both `RetailerApiResponse` (raw API) and `Retailer` (app model).
 
 ### 2. No result ordering (Low–Medium)
 
@@ -104,7 +105,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - Trim whitespace: `query = query.strip()`
 - Validate max query length for production
 - Consider query param validation via DRF serializer
-- **Naming:** API should expose `retailerType` (frontend-friendly) while model keeps `type` — serializer `source="type"` is the right pattern
+- **Naming:** Backend keeps `type` (matches Django model). Frontend maps at the API client boundary — not the serializer.
 
 ### Frontend (`retailers.ts`)
 
@@ -112,6 +113,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - Check `response.ok` before parsing JSON; throw on 4xx/5xx
 - Hardcoded `http://localhost:8000/api` — use env var (`VITE_API_BASE`)
 - Support `AbortSignal` for cancellable requests
+- **Done:** Map/normalize `type` → `retailerType` at the API boundary
 
 ---
 
@@ -119,7 +121,8 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 
 ### `types/index.ts`
 
-- `Retailer` interface with `retailerType` — correct frontend contract
+- `RetailerApiResponse` — raw API shape with `type`
+- `Retailer` interface with `retailerType` — app-level shape used by components
 - **Was:** `RetailersApiResponse = any` — **Fixed:** `Retailer[]`
 - **Was:** `Retailer` unused — **Fixed:** imported in `AutoComplete.tsx`
 
@@ -131,11 +134,11 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 
 | Layer | Brand type field |
 |-------|------------------|
-| Django model (internal) | `type` ✓ |
-| Backend serializer + tests (API) | `retailerType` ✓ (after fix) |
+| Django model + backend API | `type` ✓ |
+| `retailers.ts` (boundary) | maps `type` → `retailerType` ✓ |
 | Frontend types + component + tests | `retailerType` ✓ |
 
-**Lesson:** The API contract should match the consumer. Internal model names can differ — the serializer is the right place to translate.
+**Lesson:** When naming differs for frontend ergonomics, map at the API client boundary — don't push frontend conventions into the backend serializer.
 
 ---
 
@@ -152,7 +155,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - Multiple results and ordering
 - Multibrand type in response
 - Hardcoded `id: 1` — fragile if test order changes
-- Response-shape test asserting keys `id`, `name`, `retailerType`
+- Response-shape test asserting keys `id`, `name`, `type`
 
 ### Frontend (`AutoComplete.test.tsx`) — 4 tests
 
@@ -161,7 +164,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - `waitFor` for async updates
 - Badge test asserts monobrand/multibrand labels render
 
-**After fix:** All tests pass. Mocks updated to use `retailerType` (matching API contract).
+**After fix:** All tests pass. Frontend mocks `searchRetailers` (returns mapped `Retailer[]` with `retailerType`); backend asserts raw API shape with `type`.
 
 **Other notes:**
 - `"calls searchRetailers on input change"` — doesn't assert call count or debounce
@@ -174,7 +177,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 | Backend | ✅ Pass | Low — one happy path |
 | Frontend | ✅ Pass | Medium |
 
-Backend-only tests gave false confidence before — they asserted the wrong API shape.
+Backend tests assert the correct API shape (`type`). Frontend badge test validates the mapped app shape.
 
 ### Preventing type / contract issues going forward
 
@@ -186,10 +189,11 @@ Backend-only tests gave false confidence before — they asserted the wrong API 
 |----------|--------|-----|
 | 1 | Strict types — `Retailer[]`, remove `any` | Catches mismatches at compile time (best prevention) |
 | 2 | Keep badge rendering test green | Regression guard for AC #1 |
-| 3 | Backend response-shape test | Assert keys are `id`, `name`, `retailerType` |
-| 4 | Shared typed mock fixture for frontend tests | Single source of truth so mocks don't drift from API |
+| 3 | Backend response-shape test | Assert keys are `id`, `name`, `type` |
+| 4 | Test `retailers.ts` mapping | Assert `type` → `retailerType` at boundary |
+| 5 | Shared typed mock fixture for frontend tests | Single source of truth so mocks don't drift |
 
-**Interview line:** *"The frontend naming was intentional — I'd align the backend serializer to expose `retailerType`, tighten types, and add a response-shape test so the contract is explicit."*
+**Interview line:** *"The frontend naming was intentional — I'd map at the API client boundary in `retailers.ts`, keep the backend on `type`, and add a test for the mapping."*
 
 ---
 
@@ -243,9 +247,9 @@ Ordered by impact and effort:
 
 | # | Fix | File | Status |
 |---|-----|------|--------|
-| 1 | Expose `retailerType` in API (`source="type"`) | `serializers.py` | ✅ Done in PR |
-| 2 | `RetailersApiResponse = Retailer[]`, use `Retailer[]` in component | `types/index.ts`, `AutoComplete.tsx` | ✅ Done in PR |
-| 3 | Update tests to assert `retailerType` | `tests.py`, `AutoComplete.test.tsx` | ✅ Done in PR |
+| 1 | Map `type` → `retailerType` at API boundary | `retailers.ts` | ✅ Done in PR |
+| 2 | Add `RetailerApiResponse` + `Retailer[]` types | `types/index.ts`, `AutoComplete.tsx` | ✅ Done in PR |
+| 3 | Backend keeps `type`; frontend tests mock mapped shape | `tests.py`, `AutoComplete.test.tsx` | ✅ Done in PR |
 | 4 | Add `encodeURIComponent(query)` | `retailers.ts` | ~1 min |
 | 5 | Add `if (!response.ok) throw new Error(...)` | `retailers.ts` | ~3 min |
 | 6 | Change `name__startswith` → `name__istartswith` | `views.py` | ~1 min |
@@ -255,7 +259,7 @@ Ordered by impact and effort:
 
 ## Questions I'd raise in the pairing session
 
-- Confirm `retailerType` as the canonical API field name — frontend likely chose it to avoid `type` keyword clashes; backend should follow.
+- Confirm `retailerType` as the frontend app-level field — backend keeps `type`; mapping belongs in `retailers.ts`.
 - Should an empty search show all retailers, or return nothing? The current `[]` response is fine but worth confirming as a product decision.
 - What's the expected retailer count at scale — hundreds, thousands, millions? That determines whether pagination and a DB index matter now or later.
 - Are we planning to move from SQLite to PostgreSQL? If so, `istartswith` is a one-word insurance policy.
@@ -265,7 +269,7 @@ Ordered by impact and effort:
 
 ## Interview talking points
 
-1. **Lead with the badge bug** — trace API → types → component. Backend returned `type`; frontend expected `retailerType`. Fix belongs in the serializer, not the UI.
+1. **Lead with the badge bug** — trace API (`type`) → missing boundary mapping → component (`retailerType`). Fix belongs in `retailers.ts`, not the serializer.
 2. **Type safety story** — `any` at every layer meant TypeScript couldn't help. Tightening types prevents recurrence.
 3. **UX depth** — debounce, race conditions, error handling show production thinking, not just "does it run".
 4. **Tests as documentation** — backend test asserted the wrong shape and passed. Frontend badge test was the useful signal.
