@@ -4,7 +4,9 @@ Retailer search feature — `feature/retailer-search` branch.
 
 ## Summary
 
-The feature's core logic — prefix search, API structure, serializer pattern — is sound. The main problem is a field name mismatch (`type` vs `retailerType`) that means monobrand/multibrand badges never render. The lack of types across the stack meant this wasn't caught before merge, and the fix is small once you know where to look.
+The feature's core logic — prefix search, API structure, serializer pattern — is sound. The main problem was a **field name mismatch**: the frontend (types, component) correctly uses `retailerType` — likely to avoid `type`, which is a reserved word in TypeScript/JavaScript contexts — but the backend serializer still exposed the model field as `type`. Badges never rendered. The lack of strict types (`any` everywhere) meant this wasn't caught at compile time.
+
+**Fix (PR):** Align the backend API to return `retailerType` via the serializer (`source="type"`), tighten frontend types, and update tests on both sides.
 
 ---
 
@@ -14,30 +16,30 @@ The feature's core logic — prefix search, API structure, serializer pattern �
 User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
   → GET /api/retailers/search/?q=... [views.py]
   → Retailer.objects.filter(name__startswith=query)
-  → JSON: [{ id, name, type }, ...]
-  → setResults(data) → render badges from retailer.retailerType  ← bug
+  → JSON: [{ id, name, retailerType }, ...]   ← was `type`, now aligned
+  → setResults(data) → render badges from retailer.retailerType
 ```
 
 ---
 
 ## Top findings (discuss these first)
 
-1. **Badge bug (AC broken)** — API returns `type`, component reads `retailerType`. Monobrand/multibrand badges never render. Frontend test fails; backend test passes.
-2. **Type safety disabled** — `RetailersApiResponse = any`, `Retailer` interface unused, component uses `any[]`. Contract mismatch not caught at compile time.
+1. **Badge bug (AC broken)** — API returned `type`, frontend expected `retailerType`. Monobrand/multibrand badges never rendered. Frontend test failed; backend test passed (asserted wrong shape).
+2. **Type safety disabled** — `RetailersApiResponse = any`, `Retailer` interface unused, component used `any[]`. Contract mismatch not caught at compile time.
 3. **No debounce / race conditions** — Every keystroke hits the API; stale responses can overwrite newer results when typing quickly.
 4. **No error handling** — `retailers.ts` doesn't check `response.ok`; `AutoComplete` has no try/catch. Network/API failures fail silently with stale results on screen.
-5. **Thin test coverage** — Backend: 1 happy-path test. Frontend: 1 failing test that correctly exposes the badge bug; other gaps untested (errors, debounce, prefix negative case).
+5. **Thin test coverage** — Backend: 1 happy-path test. Frontend tests exposed the badge bug but mocks initially used the backend's wrong field name (`type`).
 
 ---
 
 ## Bugs / acceptance criteria gaps
 
-### 1. Field name mismatch — badges never show (High)
+### 1. Field name mismatch — badges never show (High) — FIXED
 
-- **Where:** `AutoComplete.tsx` line 30, `types/index.ts`, backend `serializers.py`
-- **What:** API returns `{ type: "monobrand" }`. Component renders `{retailer.retailerType}` → `undefined`.
-- **Impact:** Breaks AC #1 (show monobrand/multibrand). Visible in browser: names appear, badges empty.
-- **Fix:** Align end-to-end — either use `type` everywhere, or map `type` → `retailerType` in `retailers.ts`.
+- **Where:** `serializers.py` (backend), `AutoComplete.tsx`, `types/index.ts`
+- **What:** Frontend uses `retailerType` (reasonable — `type` is a reserved word in TS/JS). Backend serializer exposed `type` from the Django model without renaming for the API contract.
+- **Impact:** Broke AC #1 (show monobrand/multibrand). Names appeared; badges were empty.
+- **Fix applied:** Backend serializer maps model `type` → JSON `retailerType`. Frontend types tightened to `Retailer[]`. Tests updated on both sides.
 
 ### 2. No result ordering (Low–Medium)
 
@@ -83,7 +85,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 
 - Controlled input pattern (`value` + `onChange`) is correct
 - CSS (`AutoComplete.css`) is close to design — card layout, badges, hover states
-- `text-transform: capitalize` on badges would work if values were present
+- `text-transform: capitalize` on badges works once `retailerType` is present
 
 ---
 
@@ -102,7 +104,7 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - Trim whitespace: `query = query.strip()`
 - Validate max query length for production
 - Consider query param validation via DRF serializer
-- `type` as JSON field name is fine but caused frontend confusion — document or rename (`retailer_type`)
+- **Naming:** API should expose `retailerType` (frontend-friendly) while model keeps `type` — serializer `source="type"` is the right pattern
 
 ### Frontend (`retailers.ts`)
 
@@ -110,7 +112,6 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - Check `response.ok` before parsing JSON; throw on 4xx/5xx
 - Hardcoded `http://localhost:8000/api` — use env var (`VITE_API_BASE`)
 - Support `AbortSignal` for cancellable requests
-- Map/normalize response at the API boundary
 
 ---
 
@@ -118,31 +119,29 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 
 ### `types/index.ts`
 
-- `Retailer` interface uses `retailerType` — doesn't match API's `type`
-- `RetailersApiResponse = any` — disables all type checking on API responses
-- `Retailer` is **never imported** anywhere — dead code
+- `Retailer` interface with `retailerType` — correct frontend contract
+- **Was:** `RetailersApiResponse = any` — **Fixed:** `Retailer[]`
+- **Was:** `Retailer` unused — **Fixed:** imported in `AutoComplete.tsx`
 
 ### `AutoComplete.tsx`
 
-- `props: any` — declared but never used
-- `results: any[]` — should be `Retailer[]`
-- No connection between types module and component
+- **Was:** `props: any` unused, `results: any[]` — **Fixed:** no unused props, `Retailer[]`
 
-### Contract alignment (three sources disagree)
+### Contract alignment
 
 | Layer | Brand type field |
 |-------|------------------|
-| Backend serializer + tests | `type` ✓ |
-| Frontend test mocks | `type` ✓ |
-| `types/index.ts` + component | `retailerType` ✗ |
+| Django model (internal) | `type` ✓ |
+| Backend serializer + tests (API) | `retailerType` ✓ (after fix) |
+| Frontend types + component + tests | `retailerType` ✓ |
 
-**Suggestion:** Pick one shape, enforce via typed API client, use types in component.
+**Lesson:** The API contract should match the consumer. Internal model names can differ — the serializer is the right place to translate.
 
 ---
 
 ## Tests
 
-### Backend (`tests.py`) — 1 test, passes
+### Backend (`tests.py`) — 1 test
 
 **Covers:** Prefix match returns correct retailer; excludes non-matching retailer.
 
@@ -153,28 +152,44 @@ User types → AutoComplete.handleChange → searchRetailers() [retailers.ts]
 - Multiple results and ordering
 - Multibrand type in response
 - Hardcoded `id: 1` — fragile if test order changes
+- Response-shape test asserting keys `id`, `name`, `retailerType`
 
-### Frontend (`AutoComplete.test.tsx`) — 4 tests, 1 fails
+### Frontend (`AutoComplete.test.tsx`) — 4 tests
 
 **What's good:**
 - Mocks API module — appropriate unit test isolation
 - `waitFor` for async updates
-- Badge test mock uses correct API shape (`type`)
+- Badge test asserts monobrand/multibrand labels render
 
-**Failing test:** `"renders retailer name and type badge from results"` — correctly fails because component reads `retailerType`. Test caught a real bug.
+**After fix:** All tests pass. Mocks updated to use `retailerType` (matching API contract).
 
 **Other notes:**
-- `"calls searchRetailers on input change"` — `toHaveBeenCalledWith("zara")` passes but doesn't assert call count (4 calls for 4 keystrokes) or debounce
+- `"calls searchRetailers on input change"` — doesn't assert call count or debounce
 - No tests for: errors, loading, race conditions, clearing input
 
 ### Test suite summary
 
-| Suite | Status | Confidence |
-|-------|--------|------------|
+| Suite | Status (after fix) | Confidence |
+|-------|-------------------|------------|
 | Backend | ✅ Pass | Low — one happy path |
-| Frontend | ❌ 1 fail | Medium — failure is meaningful |
+| Frontend | ✅ Pass | Medium |
 
-Backend passing gives false confidence: API works, but UI doesn't show badges.
+Backend-only tests gave false confidence before — they asserted the wrong API shape.
+
+### Preventing type / contract issues going forward
+
+**Primary fix is TypeScript, not more tests.** The badge bug happened because `RetailersApiResponse = any`, `results: any[]`, and the `Retailer` interface was unused.
+
+**Recommended layering:**
+
+| Priority | Action | Why |
+|----------|--------|-----|
+| 1 | Strict types — `Retailer[]`, remove `any` | Catches mismatches at compile time (best prevention) |
+| 2 | Keep badge rendering test green | Regression guard for AC #1 |
+| 3 | Backend response-shape test | Assert keys are `id`, `name`, `retailerType` |
+| 4 | Shared typed mock fixture for frontend tests | Single source of truth so mocks don't drift from API |
+
+**Interview line:** *"The frontend naming was intentional — I'd align the backend serializer to expose `retailerType`, tighten types, and add a response-shape test so the contract is explicit."*
 
 ---
 
@@ -215,6 +230,7 @@ Backend passing gives false confidence: API works, but UI doesn't show badges.
 - Clean project structure — API client, types, component separation
 - Backend search logic is simple and correct for prefix matching
 - DRF serializer + model enum for retailer type is clean
+- Frontend choice of `retailerType` avoids TS/JS `type` keyword confusion
 - Frontend tests use Testing Library + mocked API appropriately
 - CORS configured for local dev
 - CSS matches design reasonably well
@@ -223,25 +239,23 @@ Backend passing gives false confidence: API works, but UI doesn't show badges.
 
 ## Quick fixes for the pairing session
 
-Ordered by impact and effort — each is an isolated, low-risk change:
+Ordered by impact and effort:
 
-| # | Fix | File | Effort |
+| # | Fix | File | Status |
 |---|-----|------|--------|
-| 1 | Change `retailer.retailerType` → `retailer.type` | `AutoComplete.tsx` line 30 | ~1 min — unblocks badges and fixes the failing test |
-| 2 | Fix `Retailer` interface: `retailerType` → `type`; change `RetailersApiResponse = any` → `Retailer[]` | `types/index.ts` | ~2 min — makes TypeScript enforce the contract |
-| 3 | Use `results: Retailer[]` and remove `props: any` | `AutoComplete.tsx` | ~2 min — closes type gaps in component |
-| 4 | Add `encodeURIComponent(query)` | `retailers.ts` line 6 | ~1 min — fixes Wolf & Badger search |
-| 5 | Add `if (!response.ok) throw new Error(...)` | `retailers.ts` | ~3 min — makes API failures visible |
-| 6 | Change `name__startswith` → `name__istartswith` | `views.py` | ~1 min — DB-safe case handling |
-| 7 | Add `.order_by("name")` | `views.py` | ~1 min — matches design |
-
-Fixes 1–3 are the most impactful and all relate to the same root cause. I'd do them together first.
+| 1 | Expose `retailerType` in API (`source="type"`) | `serializers.py` | ✅ Done in PR |
+| 2 | `RetailersApiResponse = Retailer[]`, use `Retailer[]` in component | `types/index.ts`, `AutoComplete.tsx` | ✅ Done in PR |
+| 3 | Update tests to assert `retailerType` | `tests.py`, `AutoComplete.test.tsx` | ✅ Done in PR |
+| 4 | Add `encodeURIComponent(query)` | `retailers.ts` | ~1 min |
+| 5 | Add `if (!response.ok) throw new Error(...)` | `retailers.ts` | ~3 min |
+| 6 | Change `name__startswith` → `name__istartswith` | `views.py` | ~1 min |
+| 7 | Add `.order_by("name")` | `views.py` | ~1 min |
 
 ---
 
 ## Questions I'd raise in the pairing session
 
-- Is the `type` / `retailerType` naming difference intentional, or a mistake? I'd want to agree on one canonical name before touching the serializer.
+- Confirm `retailerType` as the canonical API field name — frontend likely chose it to avoid `type` keyword clashes; backend should follow.
 - Should an empty search show all retailers, or return nothing? The current `[]` response is fine but worth confirming as a product decision.
 - What's the expected retailer count at scale — hundreds, thousands, millions? That determines whether pagination and a DB index matter now or later.
 - Are we planning to move from SQLite to PostgreSQL? If so, `istartswith` is a one-word insurance policy.
@@ -251,17 +265,17 @@ Fixes 1–3 are the most impactful and all relate to the same root cause. I'd do
 
 ## Interview talking points
 
-1. **Lead with the badge bug** — trace it from API → types → component. Frontend test proves it — the mock used the right shape, the component didn't.
-2. **Type safety story** — `any` at every layer meant TypeScript couldn't help. The fix to types unlocks the whole chain.
+1. **Lead with the badge bug** — trace API → types → component. Backend returned `type`; frontend expected `retailerType`. Fix belongs in the serializer, not the UI.
+2. **Type safety story** — `any` at every layer meant TypeScript couldn't help. Tightening types prevents recurrence.
 3. **UX depth** — debounce, race conditions, error handling show production thinking, not just "does it run".
-4. **Tests as documentation** — backend test and frontend mock both use `type` correctly; only the component is wrong. The tests are a useful signal.
-5. **Be balanced** — lead with what works (prefix logic, API structure, serializer pattern, test approach) before the gaps.
+4. **Tests as documentation** — backend test asserted the wrong shape and passed. Frontend badge test was the useful signal.
+5. **Be balanced** — acknowledge what's good (prefix logic, API structure, intentional frontend naming) before the gaps.
 
 ---
 
 ## Manual checks to try in browser
 
-- [ ] Search `"A"` — names appear, badges empty (confirms bug)
+- [x] Search `"A"` — names and badges appear (after fix)
 - [x] Search `"ad"` — Adidas appears (case-insensitive on SQLite; prefix AC met)
 - [ ] Search `"ad"` — Wolf & Badger should NOT appear (prefix AC)
 - [ ] Type quickly — do results flicker? (race condition)

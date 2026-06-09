@@ -31,8 +31,8 @@ describe("AutoComplete", () => {
 
   it("renders retailer name and type badge from results", async () => {
     mockSearchRetailers.mockResolvedValue([
-      { id: 1, name: "Zara", type: "monobrand" },
-      { id: 2, name: "ASOS", type: "multibrand" },
+      { id: 1, name: "Zara", retailerType: "monobrand" },
+      { id: 2, name: "ASOS", retailerType: "multibrand" },
     ]);
 
     render(<AutoComplete />);

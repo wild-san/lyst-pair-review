@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { searchRetailers } from "../../api/retailers";
+import { Retailer } from "../../types";
 import "./AutoComplete.css";
 
-export function AutoComplete(props: any) {
+export function AutoComplete() {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<any[]>([]);
+  const [results, setResults] = useState<Retailer[]>([]);
 
   async function handleChange(event: React.ChangeEvent<HTMLInputElement>) {
     const value = event.target.value;

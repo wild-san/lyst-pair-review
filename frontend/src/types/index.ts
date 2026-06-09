@@ -4,4 +4,4 @@ export interface Retailer {
   retailerType: "monobrand" | "multibrand";
 }
 
-export type RetailersApiResponse = any;
+export type RetailersApiResponse = Retailer[];
